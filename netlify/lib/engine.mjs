@@ -51,11 +51,16 @@ export function parseQuery(q) {
 }
 
 // ---------- planner ----------
+// Sampling the catalog from three directions: best sellers, cheapest, most expensive.
+// Cheap and best-selling ends are dominated by add-ons; the real product (a console, a drone, an e-reader)
+// is often only reachable from the expensive end. Found in blind test 1: Steam Deck and Kindle devices were in the
+// catalog (looked up by id) but never retrieved by volume/price-ascending queries.
 export function plan(q, mode) {
   const calls = [
     { keywords: q, sort: "LAST_VOLUME_DESC", page: 1 },
     { keywords: q, sort: "LAST_VOLUME_DESC", page: 2 },
     { keywords: q, sort: "SALE_PRICE_ASC", page: 1 },
+    { keywords: q, sort: "SALE_PRICE_DESC", page: 1 },
   ];
   if (mode === "price") calls.push({ keywords: q, sort: "SALE_PRICE_ASC", page: 2 });
   return calls;
@@ -65,7 +70,9 @@ export function plan(q, mode) {
 export async function gather(q, mode) {
   const calls = plan(q, mode);
   const jobs = [];
-  for (const src of SOURCES) for (const c of calls) jobs.push(src.search(c).catch((e) => ({ error: e.message })));
+  let n = 0;
+  const stagger = () => new Promise((r) => setTimeout(r, 120 * n++)); // the gateway bans bursts
+  for (const src of SOURCES) for (const c of calls) jobs.push(stagger().then(() => src.search(c)).catch((e) => ({ error: e.message })));
   const results = await Promise.all(jobs);
   // "The result is empty" just means a deep page had nothing left; not a failure.
   const errors = results.filter((r) => r && r.error && !/result is empty/i.test(r.error)).map((r) => r.error);
@@ -107,7 +114,20 @@ export function score(items, pq) {
     const inS = qt.filter((w) => presence(subject, w));
     const required = qt.filter((w) => w !== optional);
     const coverage = required.length ? required.filter((w) => inT.includes(w)).length / required.length : 1;
-    const missingNumber = numbers.some((w) => !presence(t, w));
+    // Word order / proximity: "dji mini 4 pro" should read as one phrase, not "Mini Bag for DJI Osmo Action 6 5 Pro 3 4".
+    const tw = t.trim().split(" ");
+    const pos = (w) => tw.reduce((a, x, i) => (x === w ? (a.push(i), a) : a), []);
+    const near = (a, b, win) => pos(a).some((i) => pos(b).some((j) => j > i && j - i <= win));
+    const pairs = [];
+    for (let i = 0; i < qt.length - 1; i++) pairs.push([qt[i], qt[i + 1]]);
+    const proximity = pairs.length ? pairs.filter(([a, b]) => near(a, b, 4)).length / pairs.length : 1;
+    // A model number only counts when it sits next to a neighbour word from the query ("mini 4", "pi 5").
+    const looseNumber = numbers.some((w) => {
+      const i = qt.indexOf(w);
+      const nb = [qt[i - 1], qt[i + 1]].filter(Boolean);
+      return nb.length && !nb.some((b) => (qt.indexOf(b) < i ? near(b, w, 2) : near(w, b, 2)));
+    });
+    const missingNumber = numbers.some((w) => !presence(t, w)) || looseNumber;
     // role: does the listing sell the thing the query names, or something that fits it?
     // "Ear Tips for Redmi Buds 6" vs query "redmi buds 6": every query word the subject shares is repeated in the
     // "for ..." part, so the subject adds nothing of the query of its own => it sells something else, for the query thing.
@@ -115,7 +135,7 @@ export function score(items, pq) {
     const inO = qt.filter((w) => presence(object, w));
     const own = inS.filter((w) => !inO.includes(w));
     const role = inO.length && own.length === 0 ? "compatible" : "self";
-    return { ...it, _t: t, _subject: subject, coverage, missingNumber, role, inS };
+    return { ...it, _t: t, _subject: subject, coverage, proximity, missingNumber, role, inS };
   });
 
   // Pass 2: learn, from this pool only, which words mark add-ons.
@@ -141,8 +161,9 @@ export function score(items, pq) {
   // Pass 3: confidence.
   for (const x of scored) {
     const why = [];
-    let c = x.coverage;
+    let c = x.coverage * (0.6 + 0.4 * x.proximity);
     if (x.coverage < 1) why.push("partial-match");
+    if (x.proximity < 1) why.push("words-scattered:" + Math.round(x.proximity * 100) + "%");
     if (x.missingNumber) { c *= 0.1; why.push("model-number-mismatch"); }
     if (x.role === "compatible") { c *= 0.2; why.push("fits-not-is"); }
     const addonHits = [...new Set(words(x._subject))].filter((w) => addonWords.has(w));
