@@ -46,7 +46,11 @@ export async function getByIds(ids) {
   const out = [];
   for (let i = 0; i < ids.length; i += 20) {
     const chunk = ids.slice(i, i + 20).join(",");
-    out.push(...(await call("aliexpress.affiliate.productdetail.get", { product_ids: chunk, country: "IL" })).map(toItem));
+    try {
+      out.push(...(await call("aliexpress.affiliate.productdetail.get", { product_ids: chunk, country: "IL" })).map(toItem));
+    } catch (e) {
+      if (!/empty/i.test(e.message)) throw e; // none of this chunk is in the affiliate program
+    }
   }
   return out;
 }
