@@ -1,26 +1,31 @@
-// Vercel serverless function: GET /api/search?q=...&page=1&sort=...
-// Secrets come from Vercel environment variables, never from this file:
+// Netlify Function: GET /api/search?q=...&page=1&sort=...
+// Secrets come from Netlify environment variables, never from this file:
 //   AE_APP_KEY, AE_APP_SECRET, AE_TRACKING_ID
-const crypto = require("crypto");
+import crypto from "node:crypto";
 
 const GATEWAY = "https://api-sg.aliexpress.com/sync";
 const SORTS = new Set(["SALE_PRICE_ASC", "SALE_PRICE_DESC", "LAST_VOLUME_ASC", "LAST_VOLUME_DESC"]);
+
+const json = (status, body, headers = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", ...headers } });
 
 function sign(params, secret) {
   const base = Object.keys(params).sort().map((k) => k + params[k]).join("");
   return crypto.createHmac("sha256", secret).update(base, "utf8").digest("hex").toUpperCase();
 }
 
-module.exports = async (req, res) => {
+export default async (req) => {
   const { AE_APP_KEY, AE_APP_SECRET, AE_TRACKING_ID } = process.env;
   if (!AE_APP_KEY || !AE_APP_SECRET || !AE_TRACKING_ID) {
-    return res.status(500).json({ error: "Server is missing AE_APP_KEY / AE_APP_SECRET / AE_TRACKING_ID" });
+    return json(500, { error: "Server is missing AE_APP_KEY / AE_APP_SECRET / AE_TRACKING_ID" });
   }
 
-  const q = String(req.query.q || "").trim().slice(0, 100);
-  if (!q) return res.status(400).json({ error: "Missing q" });
-  const page = Math.min(Math.max(parseInt(req.query.page, 10) || 1, 1), 50);
-  const sort = SORTS.has(req.query.sort) ? req.query.sort : undefined;
+  const url = new URL(req.url);
+  const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
+  if (!q) return json(400, { error: "Missing q" });
+  const page = Math.min(Math.max(parseInt(url.searchParams.get("page"), 10) || 1, 1), 50);
+  const sortIn = url.searchParams.get("sort");
+  const sort = SORTS.has(sortIn) ? sortIn : undefined;
 
   const params = {
     app_key: AE_APP_KEY,
@@ -47,11 +52,11 @@ module.exports = async (req, res) => {
     const data = await r.json();
 
     if (data.error_response) {
-      return res.status(502).json({ error: data.error_response.msg || "AliExpress error", code: data.error_response.code });
+      return json(502, { error: data.error_response.msg || "AliExpress error", code: data.error_response.code });
     }
     const result = data?.aliexpress_affiliate_product_query_response?.resp_result;
     if (!result || String(result.resp_code) !== "200") {
-      return res.status(502).json({ error: result?.resp_msg || "Unexpected response", raw: data });
+      return json(502, { error: result?.resp_msg || "Unexpected response", raw: data });
     }
 
     const list = result.result?.products?.product || [];
@@ -69,9 +74,14 @@ module.exports = async (req, res) => {
       link: p.promotion_link || p.product_detail_url,
     }));
 
-    res.setHeader("Cache-Control", "s-maxage=600, stale-while-revalidate=3600");
-    return res.status(200).json({ total: result.result?.total_record_count || 0, page, products });
+    return json(
+      200,
+      { total: result.result?.total_record_count || 0, page, products },
+      { "Netlify-CDN-Cache-Control": "public, s-maxage=600, stale-while-revalidate=3600" }
+    );
   } catch (e) {
-    return res.status(502).json({ error: "Request to AliExpress failed" });
+    return json(502, { error: "Request to AliExpress failed" });
   }
 };
+
+export const config = { path: "/api/search" };
