@@ -23,7 +23,7 @@ const has = (normTitle, tok) => normTitle.includes(" " + tok + " ");
 // A word is ignored when the user searched for it (e.g. "iphone case").
 // Only strong signals: words like "cable" or "battery" appear in real product titles too.
 const ACCESSORY_WORDS = [
-  "case", "cases", "cover", "covers", "silicone", "protective", "protector", "shell", "skin", "sleeve",
+  "case", "cases", "funda", "capa", "cover", "covers", "silicone", "protective", "protector", "shell", "skin", "sleeve",
   "tips", "eartips", "hooks", "hook", "earhook", "pads", "cushion", "cushions",
   "replacement", "spare", "parts", "repair", "holder", "mount", "bracket", "clip", "clips",
   "strap", "straps", "sticker", "stickers", "decal", "decals", "film", "pouch", "reflector", "valve", "lever",
@@ -65,7 +65,8 @@ export async function gather(q, mode) {
   const jobs = [];
   for (const src of SOURCES) for (const c of calls) jobs.push(src.search(c).catch((e) => ({ error: e.message })));
   const results = await Promise.all(jobs);
-  const errors = results.filter((r) => r && r.error).map((r) => r.error);
+  // "The result is empty" just means a deep page had nothing left; not a failure.
+  const errors = results.filter((r) => r && r.error && !/result is empty/i.test(r.error)).map((r) => r.error);
   const byKey = new Map();
   for (const r of results) {
     if (!Array.isArray(r)) continue;
@@ -108,15 +109,19 @@ export function classify(items, q) {
   let mainCat = null, best = 0, totalVotes = 0;
   for (const [c, v] of votes) { totalVotes += v; if (v > best) { best = v; mainCat = c; } }
   if (best < totalVotes * 0.35) mainCat = null; // no clear winner: don't filter by category
+  // Sellers file the same product under sibling categories, so only a different top-level category counts.
+  const mainTop = mainCat ? (core.find((x) => x.categoryId === mainCat) || {}).topCategoryId : null;
 
   // Suspiciously cheap = likely a part, accessory or a teaser variant.
-  const refPrice = median(core.filter((x) => !mainCat || x.categoryId === mainCat).map((x) => x.price).filter((p) => p > 0));
+  const refPrice = median(core.filter((x) => !mainTop || x.topCategoryId === mainTop).map((x) => x.price).filter((p) => p > 0));
 
+  // Long queries: one missing plain word (often the brand, e.g. "xiaomi" in "Redmi Buds 6") is fine.
+  const minMatch = qt.length >= 3 ? (qt.length - 1) / qt.length : 1;
   for (const x of out) {
-    if (x.match < 1) x.reasons.push("partial-match");
+    if (x.match < minMatch) x.reasons.push("partial-match");
     if (x.missingNumber) x.reasons.push("model-number-mismatch");
     if (x.accessory) x.reasons.push("accessory");
-    if (mainCat && x.categoryId && x.categoryId !== mainCat) x.reasons.push("other-category");
+    if (mainTop && x.topCategoryId && x.topCategoryId !== mainTop) x.reasons.push("other-category");
     if (refPrice && x.price && x.price < refPrice * 0.25) x.reasons.push("price-outlier");
     x.relevant = x.reasons.length === 0;
   }
