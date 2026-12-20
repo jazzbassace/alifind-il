@@ -1,4 +1,4 @@
-# AliFind IL
+# FindPay IL
 
 Independent AliExpress product search and price comparison tool for Israeli shoppers. **Currently in development.**
 
