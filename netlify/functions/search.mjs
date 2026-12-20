@@ -15,7 +15,9 @@ function sign(params, secret) {
 }
 
 export default async (req) => {
-  const { AE_APP_KEY, AE_APP_SECRET, AE_TRACKING_ID } = process.env;
+  const AE_APP_KEY = (process.env.AE_APP_KEY || "").trim();
+  const AE_APP_SECRET = (process.env.AE_APP_SECRET || "").trim();
+  const AE_TRACKING_ID = (process.env.AE_TRACKING_ID || "").trim();
   if (!AE_APP_KEY || !AE_APP_SECRET || !AE_TRACKING_ID) {
     return json(500, { error: "Server is missing AE_APP_KEY / AE_APP_SECRET / AE_TRACKING_ID" });
   }
@@ -44,11 +46,7 @@ export default async (req) => {
   params.sign = sign(params, AE_APP_SECRET);
 
   try {
-    const r = await fetch(GATEWAY, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
-      body: new URLSearchParams(params).toString(),
-    });
+    const r = await fetch(GATEWAY + "?" + new URLSearchParams(params).toString());
     const data = await r.json();
 
     if (data.error_response) {
