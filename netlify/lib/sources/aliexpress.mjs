@@ -24,7 +24,20 @@ const num = (v) => {
   return Number.isFinite(n) ? n : null;
 };
 
-async function call(method, extra) {
+// The gateway bans bursts for ~1s ("Api access frequency exceeds the limit"), so retry with backoff.
+async function call(method, extra, attempt = 0) {
+  try {
+    return await callOnce(method, extra);
+  } catch (e) {
+    if (attempt < 3 && /frequency exceeds/i.test(e.message)) {
+      await new Promise((r) => setTimeout(r, 400 * 2 ** attempt + Math.random() * 300));
+      return call(method, extra, attempt + 1);
+    }
+    throw e;
+  }
+}
+
+async function callOnce(method, extra) {
   const { key, secret, tracking } = env();
   const params = { app_key: key, method, sign_method: "sha256", timestamp: String(Date.now()), tracking_id: tracking, target_currency: "ILS", target_language: "EN", ...extra };
   params.sign = sign(params, secret);
