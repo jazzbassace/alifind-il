@@ -109,10 +109,12 @@ export function score(items, pq) {
     const coverage = required.length ? required.filter((w) => inT.includes(w)).length / required.length : 1;
     const missingNumber = numbers.some((w) => !presence(t, w));
     // role: does the listing sell the thing the query names, or something that fits it?
-    // All matched words sit after "for/compatible..." => the listing is about something else.
-    let role = "self";
-    if (inT.length && inS.length === 0) role = "compatible";
-    // Query names an add-on ("case for kindle"/"kindle case"): its leading words must be in the subject.
+    // "Ear Tips for Redmi Buds 6" vs query "redmi buds 6": every query word the subject shares is repeated in the
+    // "for ..." part, so the subject adds nothing of the query of its own => it sells something else, for the query thing.
+    // "Mouse Feet for MX Master 3S" vs query "mouse feet mx master 3s": "mouse feet" is only in the subject => it IS the thing.
+    const inO = qt.filter((w) => presence(object, w));
+    const own = inS.filter((w) => !inO.includes(w));
+    const role = inO.length && own.length === 0 ? "compatible" : "self";
     return { ...it, _t: t, _subject: subject, coverage, missingNumber, role, inS };
   });
 
