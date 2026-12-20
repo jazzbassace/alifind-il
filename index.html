@@ -70,9 +70,8 @@ footer{border-top:1px solid var(--line);padding:28px 0;text-align:center;font-si
   <form class="search" id="sform">
     <input type="text" id="q" data-i18n-ph="ph" placeholder="Search AliExpress products" aria-label="Search" required>
     <select id="sort" aria-label="Sort">
-      <option value="" data-i18n="so0">Best match</option>
+      <option value="" data-i18n="so0">Most popular</option>
       <option value="SALE_PRICE_ASC" data-i18n="so1">Price: low to high</option>
-      <option value="LAST_VOLUME_DESC" data-i18n="so2">Most sold</option>
     </select>
     <button type="submit" data-i18n="btn">Search</button>
   </form>
@@ -112,7 +111,7 @@ footer{border-top:1px solid var(--line);padding:28px 0;text-align:center;font-si
 <footer><div class="wrap">© <span id="y"></span> FindPay IL · <span data-i18n="ft">Independent project · In development</span></div></footer>
 
 <script>
-const he={badge:"בטא – החיפוש פעיל",h1:"מוצאים את המחיר הנמוך באמת באליאקספרס — כולל משלוח לישראל",lead:"FindPay IL הוא כלי עצמאי לחיפוש מוצרים והשוואת מחירים, שעוזר לקונים בישראל להשוות מוצרים זהים בין מוכרים שונים, כולל עלויות המשלוח לישראל.",ph:"חפשו מוצרים באליאקספרס",btn:"חיפוש",note:"מחירים בשקלים, למשלוח לישראל. גרסת בטא.",so0:"התאמה הכי טובה",so1:"מחיר: מהזול ליקר",so2:"הכי נמכרים",more:"עוד תוצאות",fh:"תכונות מתוכננות",f1t:"חיפוש מוצרים מתקדם",f1d:"חיפוש לפי מילות מפתח, קטגוריה ומאפייני מוצר כדי למצוא בדיוק את מה שצריך.",f2t:"התאמת מוצרים",f2d:"זיהוי אותו מוצר אצל מוכרים שונים, כדי להשוות תפוחים לתפוחים.",f3t:"המחיר הכולל הנמוך ביותר",f3d:"השוואת המחיר המלא כולל משלוח לישראל — לא רק המחיר על המדבקה.",f4t:"סינון חכם",f4d:"סינון לפי טווח מחירים, דירוג מוכרים ומוצרים וזמינות משלוח לישראל.",f5t:"מחירים בדולר ובשקל",f5d:"הצגת מחירים בדולר אמריקאי ובשקל חדש זה לצד זה.",f6t:"עברית ואנגלית",f6d:"ממשק מלא בעברית (מימין לשמאל) ובאנגלית.",sh:"סטטוס הפרויקט",s1:"האפליקציה נמצאת בפיתוח פעיל ועדיין אינה זמינה לציבור.",s2:"נתוני המוצרים יתקבלו אך ורק דרך ממשקי ה-API הרשמיים של תוכנית השותפים של AliExpress.",s3:"חלק מהקישורים באתר הסופי עשויים להיות קישורי שותפים, שעשויים להניב עמלה ללא עלות נוספת עבורך.",dt:"הבהרה:",dd:"FindPay IL הוא פרויקט עצמאי. הוא אינו בבעלות, בהפעלה, בחסות או בקשר רשמי עם AliExpress, Alibaba Group או מי מהחברות הבנות שלהן. \"AliExpress\" הוא סימן מסחרי של בעליו, והשימוש בו כאן נועד רק לתיאור המוצרים שהכלי משווה. המחירים ופרטי המשלוח מוצגים לעיון בלבד ועשויים להשתנות; יש לוודא תמיד את המחיר הסופי ב-AliExpress לפני הרכישה.",ft:"פרויקט עצמאי · בפיתוח"};
+const he={badge:"בטא – החיפוש פעיל",h1:"מוצאים את המחיר הנמוך באמת באליאקספרס — כולל משלוח לישראל",lead:"FindPay IL הוא כלי עצמאי לחיפוש מוצרים והשוואת מחירים, שעוזר לקונים בישראל להשוות מוצרים זהים בין מוכרים שונים, כולל עלויות המשלוח לישראל.",ph:"חפשו מוצרים באליאקספרס",btn:"חיפוש",note:"מחירים בשקלים, למשלוח לישראל. גרסת בטא.",so0:"הכי פופולרי",so1:"מחיר: מהזול ליקר",more:"עוד תוצאות",fh:"תכונות מתוכננות",f1t:"חיפוש מוצרים מתקדם",f1d:"חיפוש לפי מילות מפתח, קטגוריה ומאפייני מוצר כדי למצוא בדיוק את מה שצריך.",f2t:"התאמת מוצרים",f2d:"זיהוי אותו מוצר אצל מוכרים שונים, כדי להשוות תפוחים לתפוחים.",f3t:"המחיר הכולל הנמוך ביותר",f3d:"השוואת המחיר המלא כולל משלוח לישראל — לא רק המחיר על המדבקה.",f4t:"סינון חכם",f4d:"סינון לפי טווח מחירים, דירוג מוכרים ומוצרים וזמינות משלוח לישראל.",f5t:"מחירים בדולר ובשקל",f5d:"הצגת מחירים בדולר אמריקאי ובשקל חדש זה לצד זה.",f6t:"עברית ואנגלית",f6d:"ממשק מלא בעברית (מימין לשמאל) ובאנגלית.",sh:"סטטוס הפרויקט",s1:"האפליקציה נמצאת בפיתוח פעיל ועדיין אינה זמינה לציבור.",s2:"נתוני המוצרים יתקבלו אך ורק דרך ממשקי ה-API הרשמיים של תוכנית השותפים של AliExpress.",s3:"חלק מהקישורים באתר הסופי עשויים להיות קישורי שותפים, שעשויים להניב עמלה ללא עלות נוספת עבורך.",dt:"הבהרה:",dd:"FindPay IL הוא פרויקט עצמאי. הוא אינו בבעלות, בהפעלה, בחסות או בקשר רשמי עם AliExpress, Alibaba Group או מי מהחברות הבנות שלהן. \"AliExpress\" הוא סימן מסחרי של בעליו, והשימוש בו כאן נועד רק לתיאור המוצרים שהכלי משווה. המחירים ופרטי המשלוח מוצגים לעיון בלבד ועשויים להשתנות; יש לוודא תמיד את המחיר הסופי ב-AliExpress לפני הרכישה.",ft:"פרויקט עצמאי · בפיתוח"};
 const en={};document.querySelectorAll("[data-i18n]").forEach(e=>en[e.dataset.i18n]=e.textContent);
 const inp=document.querySelector("[data-i18n-ph]");en.ph=inp.placeholder;
 function set(l){const d=l==="he"?he:en;document.documentElement.lang=l;document.documentElement.dir=l==="he"?"rtl":"ltr";
@@ -136,7 +135,7 @@ async function run(reset){
     if(!d.products.length&&cur.page===1){N.textContent=isHe()?"לא נמצאו תוצאות.":"No results found.";return;}
     R.insertAdjacentHTML("beforeend",d.products.map(p=>`<a class="prod" href="${esc(p.link)}" target="_blank" rel="noopener sponsored"><img src="${esc(p.image)}" alt="" loading="lazy"><div class="b"><div class="t">${esc(p.title)}</div><div class="p">₪${esc(p.price)}${p.originalPrice&&p.originalPrice!==p.price?`<s>₪${esc(p.originalPrice)}</s>`:""}</div><div class="m">${p.sold?esc(p.sold)+(isHe()?" נמכרו":" sold"):""}${p.rating?" · ★ "+esc(p.rating):""}</div></div></a>`).join(""));
     N.textContent=(isHe()?"נמצאו ":"Found ")+d.total+(isHe()?" מוצרים. הקישורים הם קישורי שותפים.":" products. Links are affiliate links.");
-    if(cur.page*20<d.total&&cur.page<50)M.style.display="block";
+    if(d.hasMore)M.style.display="block";
   }catch(e){N.textContent=(isHe()?"שגיאה: ":"Error: ")+e.message;}
 }
 document.getElementById("sform").onsubmit=e=>{e.preventDefault();cur.q=document.getElementById("q").value.trim();cur.sort=document.getElementById("sort").value;if(cur.q)run(true);};
