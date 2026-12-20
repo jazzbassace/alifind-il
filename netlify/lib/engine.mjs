@@ -1,12 +1,14 @@
 // Search engine layer on top of any number of sources.
-// plan -> fetch from all sources in parallel -> merge/dedupe -> classify -> rank.
-// Ranking is our own; the order a source returns is never trusted.
+// plan -> fetch from all sources in parallel -> merge/dedupe -> understand query -> score each item -> rank.
+// No product-specific word lists: relevance comes from the structure of titles and statistics of the result pool.
 import * as aliexpress from "./sources/aliexpress.mjs";
 
-// To add or remove a data source, edit this list. Each must export name + search().
+// To add or remove a data source, edit this list. Each must export name + search(); getByIds() is optional.
 export const SOURCES = [aliexpress];
 
-// ---------- text normalization ----------
+export const RELEVANCE_THRESHOLD = 0.7;
+
+// ---------- text ----------
 export function norm(s) {
   return (" " + String(s || "").toLowerCase() + " ")
     .replace(/\b(type|usb)[\s-]?c\b/g, "usbc")
@@ -15,36 +17,40 @@ export function norm(s) {
     .replace(/(\d)([a-z])/g, "$1 $2") // 20000mah -> 20000 mah
     .replace(/\s+/g, " ");
 }
-const STOP = new Set(["for", "the", "and", "with", "of", "a", "an", "new", "original", "best"]);
-const tokens = (q) => [...new Set(norm(q).trim().split(" ").filter((w) => w && !STOP.has(w)))];
-const has = (normTitle, tok) => normTitle.includes(" " + tok + " ");
+// Function words only (English grammar, not product vocabulary).
+const STOP = new Set(["for", "the", "and", "with", "of", "a", "an", "to", "in", "on", "by"]);
+const words = (s) => norm(s).trim().split(" ").filter(Boolean);
 
-// Words that mark an add-on / spare part rather than the product itself.
-// A word is ignored when the user searched for it (e.g. "iphone case").
-// Only strong signals: words like "cable" or "battery" appear in real product titles too.
-const ACCESSORY_WORDS = [
-  "case", "cases", "funda", "capa", "cover", "covers", "silicone", "protective", "protector", "shell", "skin", "sleeve",
-  "tips", "eartips", "hooks", "hook", "earhook", "pads", "cushion", "cushions",
-  "replacement", "spare", "parts", "repair", "holder", "mount", "bracket", "clip", "clips",
-  "strap", "straps", "sticker", "stickers", "decal", "decals", "film", "pouch", "reflector", "valve", "lever",
-];
-const ACCESSORY_LEAD = /^ (for|suitable|compatible|fit|fits|fitting) /;
+// "X for Y" / "X compatible with Y": X is what the listing sells, Y is what it fits.
+// These are the grammatical connectors sellers use; they say nothing about any product category.
+const COMPAT = / (for|compatible with|compatible for|compatible|suitable for|suitable|fit for|fits|fit|designed for|replacement for|works with|applicable to|applicable for) /;
+function splitRoles(t) {
+  const m = t.match(COMPAT);
+  if (!m) return { subject: t, object: " " };
+  return { subject: t.slice(0, m.index + 1), object: t.slice(m.index + m[0].length - 1) };
+}
 
-// "Silicone Case for Anker Power Bank" -> accessory word before the product words.
-// "Bike Light Mount Bracket" / "... 20000mAh Silicone Case" -> accessory word right after them.
-function isAccessory(t, qset, accSet) {
-  if (ACCESSORY_LEAD.test(t)) return true;
-  const w = t.trim().split(" ");
-  const qIdx = [], aIdx = [];
-  w.forEach((x, i) => { if (qset.has(x)) qIdx.push(i); if (accSet.has(x)) aIdx.push(i); });
-  if (!aIdx.length) return false;
-  if (!qIdx.length) return true;
-  const firstQ = qIdx[0], lastQ = qIdx[qIdx.length - 1];
-  return aIdx.some((a) => a < firstQ || (a > lastQ && a - lastQ <= 2));
+// A query word is present if it's a title word, or two adjacent title words glued ("powerbank" ~ "power bank").
+function presence(text, w) {
+  if (text.includes(" " + w + " ")) return true;
+  const ws = text.trim().split(" ");
+  for (let i = 0; i < ws.length - 1; i++) if (ws[i] + ws[i + 1] === w) return true;
+  return false;
+}
+
+// ---------- query understanding ----------
+export function parseQuery(q) {
+  const qt = [...new Set(words(q).filter((w) => !STOP.has(w)))];
+  const numbers = qt.filter((w) => /\d/.test(w)); // model / size / capacity: must match exactly
+  // The leading word of a 3+ word query is usually a brand or qualifier ("xiaomi redmi buds 6", "philips sonicare ...").
+  // Listings often omit it, so it may be missing without failing the match.
+  const optional = qt.length >= 3 && !/\d/.test(qt[0]) ? qt[0] : null;
+  // If the query itself is "X for Y" style, the user wants the add-on.
+  const { subject, object } = splitRoles(norm(q));
+  return { q, tokens: qt, numbers, optional, explicitCompat: object.trim().length > 0, querySubject: words(subject), queryObject: words(object) };
 }
 
 // ---------- planner ----------
-// Several phrasings and sort orders, so one commercial ranking can't hide the real product.
 export function plan(q, mode) {
   const calls = [
     { keywords: q, sort: "LAST_VOLUME_DESC", page: 1 },
@@ -52,10 +58,6 @@ export function plan(q, mode) {
     { keywords: q, sort: "SALE_PRICE_ASC", page: 1 },
   ];
   if (mode === "price") calls.push({ keywords: q, sort: "SALE_PRICE_ASC", page: 2 });
-  const alt = q.match(/\b(usb[\s-]?c|type[\s-]?c)\b/i)
-    ? q.replace(/\b(usb[\s-]?c)\b/i, "type c").replace(/\btype[\s-]?c\b(?!.*type c)/i, "usb c")
-    : null;
-  if (alt && alt.toLowerCase() !== q.toLowerCase()) calls.push({ keywords: alt, sort: "LAST_VOLUME_DESC", page: 1 });
   return calls;
 }
 
@@ -79,7 +81,13 @@ export async function gather(q, mode) {
   return { items: [...byKey.values()], calls: jobs.length, errors };
 }
 
-// ---------- classify ----------
+export async function lookup(ids) {
+  const out = [];
+  for (const src of SOURCES) if (src.getByIds) out.push(...(await src.getByIds(ids)));
+  return out;
+}
+
+// ---------- scoring ----------
 const median = (a) => {
   if (!a.length) return 0;
   const s = [...a].sort((x, y) => x - y);
@@ -87,63 +95,75 @@ const median = (a) => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
-export function classify(items, q) {
-  const qt = tokens(q);
+export function score(items, pq) {
+  const { tokens: qt, numbers, optional } = pq;
   const qset = new Set(qt);
-  const accSet = new Set(ACCESSORY_WORDS.filter((w) => !qset.has(w)));
-  const queryIsAccessory = ACCESSORY_WORDS.some((w) => qset.has(w));
 
-  const out = items.map((it) => {
+  // Pass 1: keyword coverage and title roles.
+  const scored = items.map((it) => {
     const t = norm(it.title);
-    const hit = qt.filter((w) => has(t, w)).length;
-    const match = qt.length ? hit / qt.length : 1;
-    const missingNumber = qt.some((w) => /\d/.test(w) && !has(t, w)); // model/size numbers must match exactly
-    const accessory = !queryIsAccessory && isAccessory(t, qset, accSet);
-    return { ...it, _t: t, match, missingNumber, accessory, reasons: [] };
+    const { subject, object } = splitRoles(t);
+    const inT = qt.filter((w) => presence(t, w));
+    const inS = qt.filter((w) => presence(subject, w));
+    const required = qt.filter((w) => w !== optional);
+    const coverage = required.length ? required.filter((w) => inT.includes(w)).length / required.length : 1;
+    const missingNumber = numbers.some((w) => !presence(t, w));
+    // role: does the listing sell the thing the query names, or something that fits it?
+    // All matched words sit after "for/compatible..." => the listing is about something else.
+    let role = "self";
+    if (inT.length && inS.length === 0) role = "compatible";
+    // Query names an add-on ("case for kindle"/"kindle case"): its leading words must be in the subject.
+    return { ...it, _t: t, _subject: subject, coverage, missingNumber, role, inS };
   });
 
-  // The product's own category = the dominant category among clean, full matches.
-  const core = out.filter((x) => x.match === 1 && !x.missingNumber && !x.accessory);
-  const votes = new Map();
-  for (const x of core) if (x.categoryId) votes.set(x.categoryId, (votes.get(x.categoryId) || 0) + 1 + Math.log10(1 + x.sold));
-  let mainCat = null, best = 0, totalVotes = 0;
-  for (const [c, v] of votes) { totalVotes += v; if (v > best) { best = v; mainCat = c; } }
-  if (best < totalVotes * 0.35) mainCat = null; // no clear winner: don't filter by category
-  // Sellers file the same product under sibling categories, so only a different top-level category counts.
-  const mainTop = mainCat ? (core.find((x) => x.categoryId === mainCat) || {}).topCategoryId : null;
-
-  // Suspiciously cheap = likely a part, accessory or a teaser variant.
-  const refPrice = median(core.filter((x) => !mainTop || x.topCategoryId === mainTop).map((x) => x.price).filter((p) => p > 0));
-
-  // Long queries: one missing plain word (often the brand, e.g. "xiaomi" in "Redmi Buds 6") is fine.
-  const minMatch = qt.length >= 3 ? (qt.length - 1) / qt.length : 1;
-  for (const x of out) {
-    if (x.match < minMatch) x.reasons.push("partial-match");
-    if (x.missingNumber) x.reasons.push("model-number-mismatch");
-    if (x.accessory) x.reasons.push("accessory");
-    if (mainTop && x.topCategoryId && x.topCategoryId !== mainTop) x.reasons.push("other-category");
-    if (refPrice && x.price && x.price < refPrice * 0.25) x.reasons.push("price-outlier");
-    x.relevant = x.reasons.length === 0;
+  // Pass 2: learn, from this pool only, which words mark add-ons.
+  // Listings already identified as "compatible" (X for <query>) show what the add-ons are called for this query.
+  // A word common in their subjects and rare in "self" listings is an add-on marker, for this query only.
+  const comp = scored.filter((x) => x.role === "compatible" && x.coverage >= 0.5);
+  const self = scored.filter((x) => x.role === "self" && x.coverage === 1);
+  const addonWords = new Set();
+  if (comp.length >= 5 && self.length >= 3) {
+    const df = (arr) => {
+      const m = new Map();
+      for (const x of arr) for (const w of new Set(words(x._subject))) m.set(w, (m.get(w) || 0) + 1);
+      return m;
+    };
+    const dc = df(comp), ds = df(self);
+    for (const [w, c] of dc) {
+      if (qset.has(w) || STOP.has(w) || /\d/.test(w) || w.length < 3) continue;
+      const pc = c / comp.length, ps = (ds.get(w) || 0) / self.length;
+      if (pc >= 0.15 && pc > 3 * ps) addonWords.add(w);
+    }
   }
-  return { items: out, mainCat, refPrice };
+
+  // Pass 3: confidence.
+  for (const x of scored) {
+    const why = [];
+    let c = x.coverage;
+    if (x.coverage < 1) why.push("partial-match");
+    if (x.missingNumber) { c *= 0.1; why.push("model-number-mismatch"); }
+    if (x.role === "compatible") { c *= 0.2; why.push("fits-not-is"); }
+    const addonHits = [...new Set(words(x._subject))].filter((w) => addonWords.has(w));
+    if (x.role === "self" && addonHits.length) { c *= addonHits.length > 1 ? 0.25 : 0.5; why.push("addon-words:" + addonHits.join("/")); }
+    x.confidence = Math.round(c * 100) / 100;
+    x.why = why;
+  }
+
+  // Price sanity: flag (never hide) prices far below the typical relevant price.
+  const strong = scored.filter((x) => x.confidence >= RELEVANCE_THRESHOLD && x.price > 0);
+  const refPrice = median(strong.map((x) => x.price));
+  for (const x of scored) {
+    x.priceFlag = refPrice && x.price > 0 && x.price < refPrice * 0.35 ? "suspiciously-low" : null;
+  }
+  return { items: scored, refPrice, addonWords: [...addonWords] };
 }
 
 // ---------- rank ----------
-export function rank(classified, mode) {
-  const { items } = classified;
-  const byPopular = (a, b) => b.sold - a.sold || (a.price ?? 1e9) - (b.price ?? 1e9);
-  const byPrice = (a, b) => (a.price ?? 1e9) - (b.price ?? 1e9) || b.sold - a.sold;
-  const cmp = mode === "price" ? byPrice : byPopular;
-
-  let list = items.filter((x) => x.relevant).sort(cmp);
-  if (list.length < 6) {
-    // Too strict for this query: allow partial matches but still never accessories or wrong model numbers.
-    const extra = items
-      .filter((x) => !x.relevant && !x.accessory && !x.missingNumber && x.match >= 0.6)
-      .sort((a, b) => b.match - a.match || cmp(a, b));
-    list = list.concat(extra);
-  }
-  return list;
+// Relevance gate first; price only orders what passed the gate.
+export function rank(items, mode) {
+  const pass = items.filter((x) => x.confidence >= RELEVANCE_THRESHOLD);
+  if (mode === "price") return pass.sort((a, b) => (a.price ?? 1e9) - (b.price ?? 1e9) || b.confidence - a.confidence);
+  return pass.sort((a, b) => b.confidence - a.confidence || b.sold - a.sold);
 }
 
 // ---------- public API with a small warm-instance cache ----------
@@ -155,10 +175,11 @@ export async function runSearch(q, mode) {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.t < TTL) return hit.v;
   const t0 = Date.now();
+  const pq = parseQuery(q);
   const { items, calls, errors } = await gather(q, mode);
-  const classified = classify(items, q);
-  const ranked = rank(classified, mode);
-  const v = { ranked, all: classified.items, pooled: items.length, calls, errors, mainCat: classified.mainCat, refPrice: classified.refPrice, ms: Date.now() - t0 };
+  const s = score(items, pq);
+  const ranked = rank(s.items, mode);
+  const v = { ranked, all: s.items, pooled: items.length, calls, errors, refPrice: s.refPrice, addonWords: s.addonWords, query: pq, ms: Date.now() - t0 };
   cache.set(key, { t: Date.now(), v });
   if (cache.size > 200) cache.delete(cache.keys().next().value);
   return v;

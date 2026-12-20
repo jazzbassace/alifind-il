@@ -24,31 +24,35 @@ const num = (v) => {
   return Number.isFinite(n) ? n : null;
 };
 
-export async function search({ keywords, sort = "LAST_VOLUME_DESC", page = 1 }) {
+async function call(method, extra) {
   const { key, secret, tracking } = env();
-  const params = {
-    app_key: key,
-    method: "aliexpress.affiliate.product.query",
-    sign_method: "sha256",
-    timestamp: String(Date.now()),
-    keywords,
-    tracking_id: tracking,
-    target_currency: "ILS",
-    target_language: "EN",
-    ship_to_country: "IL",
-    page_no: String(page),
-    page_size: "50",
-    sort,
-  };
+  const params = { app_key: key, method, sign_method: "sha256", timestamp: String(Date.now()), tracking_id: tracking, target_currency: "ILS", target_language: "EN", ...extra };
   params.sign = sign(params, secret);
-
   const r = await fetch(GATEWAY + "?" + new URLSearchParams(params).toString());
   const data = await r.json();
   if (data.error_response) throw new Error(data.error_response.msg || "AliExpress error");
-  const result = data?.aliexpress_affiliate_product_query_response?.resp_result;
+  const result = data?.[method.replace(/\./g, "_") + "_response"]?.resp_result;
   if (!result || String(result.resp_code) !== "200") throw new Error(result?.resp_msg || "Unexpected AliExpress response");
+  return result.result?.products?.product || [];
+}
 
-  return (result.result?.products?.product || []).map((p) => ({
+export async function search({ keywords, sort = "LAST_VOLUME_DESC", page = 1 }) {
+  const list = await call("aliexpress.affiliate.product.query", { keywords, ship_to_country: "IL", page_no: String(page), page_size: "50", sort });
+  return list.map(toItem);
+}
+
+// Products outside the affiliate program are simply absent from the answer.
+export async function getByIds(ids) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 20) {
+    const chunk = ids.slice(i, i + 20).join(",");
+    out.push(...(await call("aliexpress.affiliate.productdetail.get", { product_ids: chunk, country: "IL" })).map(toItem));
+  }
+  return out;
+}
+
+function toItem(p) {
+  return {
     source: name,
     id: String(p.product_id),
     title: p.product_title || "",
@@ -64,5 +68,8 @@ export async function search({ keywords, sort = "LAST_VOLUME_DESC", page = 1 }) 
     categoryId: p.second_level_category_id ? String(p.second_level_category_id) : null,
     categoryName: p.second_level_category_name || null,
     topCategoryId: p.first_level_category_id ? String(p.first_level_category_id) : null,
-  }));
+    // What this source can and cannot tell us about the price (shown to the user, never hidden).
+    priceIsFrom: true, // one price per listing = the cheapest variant; the exact variant may cost more
+    shippingKnown: false, // the affiliate API returns no shipping cost
+  };
 }
